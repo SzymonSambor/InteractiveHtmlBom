@@ -292,6 +292,11 @@
   </div>
   <div id="bot" class="split" style="flex: 1 1">
     <div id="bomdiv" class="split split-horizontal">
+      <div id="footprint-nav" class="hideonprint" role="group" aria-label="Footprint navigation" hidden>
+        <button id="footprint-prev" disabled onclick="stepFootprint(-1)">Previous</button>
+        <output id="footprint-position" aria-live="polite"></output>
+        <button id="footprint-next" disabled onclick="stepFootprint(1)">Next</button>
+      </div>
       <div class="search-row">
         <input id="reflookup" class="textbox searchbox reflookup hideonprint" type="text" placeholder="Ref lookup"
                oninput="updateRefLookup(this.value)">

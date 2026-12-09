@@ -329,15 +329,19 @@ function clipBoard(ctx) {
   }
 }
 
+function applyFootprintBounds(ctx, bbox) {
+  ctx.translate(...bbox.pos);
+  ctx.rotate(deg2rad(-bbox.angle));
+  ctx.translate(...bbox.relpos);
+}
+
 function drawFootprint(ctx, layer, scalefactor, footprint, colors, highlight, outline) {
   if (highlight) {
     // draw bounding box
     if (footprint.layer == layer) {
       ctx.save();
       ctx.globalAlpha = 0.2;
-      ctx.translate(...footprint.bbox.pos);
-      ctx.rotate(deg2rad(-footprint.bbox.angle));
-      ctx.translate(...footprint.bbox.relpos);
+      applyFootprintBounds(ctx, footprint.bbox);
       ctx.fillStyle = colors.pad;
       ctx.fillRect(0, 0, ...footprint.bbox.size);
       ctx.globalAlpha = 1;
@@ -590,6 +594,22 @@ function drawHighlightsOnLayer(canvasdict, clear = true) {
   if (highlightedNet !== null) {
     drawNets(canvasdict.highlight, canvasdict.layer, true);
   }
+  const active = focusedFootprint();
+  const focused = active && active.layer == canvasdict.layer;
+  if (canvasdict.minimap) canvasdict.minimap.hidden = !focused;
+  if (focused && (canvasdict === allcanvas.front || canvasdict === allcanvas.back)) {
+    const ctx = canvasdict.highlight.getContext("2d");
+    const pixel = devicePixelRatio / (canvasdict.transform.s * canvasdict.transform.zoom);
+    const [w, h] = active.bbox.size;
+    ctx.save();
+    applyFootprintBounds(ctx, active.bbox);
+    for (const [color, width] of [["#111", 5], ["#00efff", 3]]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width * pixel;
+      ctx.strokeRect(-6 * pixel, -6 * pixel, w + 12 * pixel, h + 12 * pixel);
+    }
+    ctx.restore();
+  }
 }
 
 function drawHighlights() {
@@ -682,7 +702,7 @@ function recalcLayerScale(layerdict, width, height) {
     width / (bbox.maxx - bbox.minx),
     height / (bbox.maxy - bbox.miny)
   );
-  if (scalefactor < 0.1) {
+  if (!Number.isFinite(scalefactor) || scalefactor <= 0) {
     scalefactor = 1;
   }
   layerdict.transform.s = scalefactor;
@@ -693,7 +713,7 @@ function recalcLayerScale(layerdict, width, height) {
   }
   layerdict.transform.y = -((bbox.maxy + bbox.miny) * scalefactor - height) * 0.5;
   for (var c of ["bg", "fab", "silk", "highlight"]) {
-    canvas = layerdict[c];
+    const canvas = layerdict[c];
     canvas.width = width;
     canvas.height = height;
     canvas.style.width = (width / devicePixelRatio) + "px";
@@ -701,10 +721,87 @@ function recalcLayerScale(layerdict, width, height) {
   }
 }
 
+function centerView(pane, point) {
+  const t = pane.transform;
+  t.panx = pane.bg.width / (2 * t.zoom) - point.x;
+  t.pany = pane.bg.height / (2 * t.zoom) - point.y;
+}
+
+function focusFootprint(footprint, keepViewIfVisible = false) {
+  const pane = footprint.layer == "F" ? allcanvas.front : allcanvas.back;
+  const t = pane.transform;
+  const ctx = pane.bg.getContext("2d");
+  // Measure the local box in the full-board view, including both rotations and mirroring.
+  ctx.save();
+  prepareCanvas(pane.bg, pane.layer == "B", {...t, zoom: 1, panx: 0, pany: 0});
+  applyFootprintBounds(ctx, footprint.bbox);
+  const m = ctx.getTransform();
+  ctx.restore();
+  const [w, h] = footprint.bbox.size;
+  const width = Math.abs(m.a * w) + Math.abs(m.c * h);
+  const height = Math.abs(m.b * w) + Math.abs(m.d * h);
+  const center = m.transformPoint({x: w / 2, y: h / 2});
+  const x = (center.x + t.panx) * t.zoom;
+  const y = (center.y + t.pany) * t.zoom;
+  const halfWidth = width * t.zoom / 2;
+  const halfHeight = height * t.zoom / 2;
+  const visible = x - halfWidth >= 0 && x + halfWidth <= pane.bg.width &&
+    y - halfHeight >= 0 && y + halfHeight <= pane.bg.height;
+  if (!keepViewIfVisible || !visible) {
+    // Reserve space for neighboring labels, limiting magnification for tiny parts.
+    t.zoom = Math.max(1, Math.min(20, pane.bg.width / (4 * width), pane.bg.height / (4 * height)));
+    centerView(pane, center);
+  }
+  redrawCanvas(pane);
+}
+
+function createMinimap(pane) {
+  const map = document.createElement("div");
+  map.className = "minimap hideonprint";
+  map.setAttribute("aria-hidden", "true");
+  const canvas = document.createElement("canvas");
+  map.append(canvas, document.createElement("div"));
+  pane.bg.parentElement.appendChild(map);
+  // Composite the background layers once on a separate full-board canvas.
+  const preview = {
+    layer: pane.layer, bg: canvas, fab: canvas, silk: canvas, highlight: canvas,
+    transform: {zoom: 1, panx: 0, pany: 0}
+  };
+  const width = Math.round(Math.min(180 * devicePixelRatio, pane.bg.width * 0.32));
+  const height = Math.round(Math.min(130 * devicePixelRatio, pane.bg.height * 0.32));
+  recalcLayerScale(preview, width, height);
+  prepareCanvas(canvas, pane.layer == "B", preview.transform);
+  drawBackground(preview, false);
+  return map;
+}
+
+function updateMinimap(pane) {
+  const active = focusedFootprint();
+  if (!active || active.layer != pane.layer || !pane.bg.width || !pane.bg.height) return;
+  if (!pane.minimap) pane.minimap = createMinimap(pane);
+  const canvas = pane.minimap.firstChild;
+  const viewport = pane.minimap.lastChild;
+  // Both canvases have the same orientation. Map backing pixels directly between them.
+  const projection = canvas.getContext("2d").getTransform()
+    .multiply(pane.bg.getContext("2d").getTransform().inverse());
+  viewport.style.left = projection.e / devicePixelRatio + "px";
+  viewport.style.top = projection.f / devicePixelRatio + "px";
+  viewport.style.width = projection.a * pane.bg.width / devicePixelRatio + "px";
+  viewport.style.height = projection.d * pane.bg.height / devicePixelRatio + "px";
+}
+
+function invalidateMinimap(pane) {
+  if (pane.minimap) {
+    pane.minimap.remove();
+    pane.minimap = null;
+  }
+}
+
 function redrawCanvas(layerdict) {
   prepareLayer(layerdict);
   drawBackground(layerdict);
   drawHighlightsOnLayer(layerdict);
+  updateMinimap(layerdict);
 }
 
 function resizeCanvas(layerdict) {
@@ -714,7 +811,19 @@ function resizeCanvas(layerdict) {
   } [layerdict.layer];
   var width = document.getElementById(canvasdivid).clientWidth * devicePixelRatio;
   var height = document.getElementById(canvasdivid).clientHeight * devicePixelRatio;
+  const active = focusedFootprint();
+  const canvas = layerdict.bg;
+  const ctx = canvas.getContext("2d");
+  let center;
+  if (active && active.layer == layerdict.layer && canvas.width && canvas.height) {
+    center = ctx.getTransform().inverse().transformPoint({x: canvas.width / 2, y: canvas.height / 2});
+  }
+  invalidateMinimap(layerdict);
   recalcLayerScale(layerdict, width, height);
+  if (center && width && height) {
+    prepareCanvas(canvas, layerdict.layer == "B", {...layerdict.transform, zoom: 1, panx: 0, pany: 0});
+    centerView(layerdict, ctx.getTransform().transformPoint(center));
+  }
   redrawCanvas(layerdict);
 }
 
@@ -915,6 +1024,11 @@ function handlePointerLeave(e, layerdict) {
 }
 
 function resetTransform(layerdict) {
+  const active = focusedFootprint();
+  if (active && active.layer == layerdict.layer) {
+    navigationGroup.index = -1;
+    updateNavigationControls();
+  }
   layerdict.transform.panx = 0;
   layerdict.transform.pany = 0;
   layerdict.transform.zoom = 1;

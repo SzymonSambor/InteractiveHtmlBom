@@ -216,6 +216,81 @@ canvas:active {
   }
 }
 
+#footprint-nav:not([hidden]) {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  align-items: center;
+  padding: 5px;
+  background: white;
+  border-bottom: 1px solid #888;
+}
+
+@media screen {
+  #footprint-nav:not([hidden]) {
+    display: flex;
+  }
+}
+
+.minimap {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+  background: white;
+  border: 1px solid #888;
+  box-shadow: 0 1px 5px #0005;
+}
+
+.dark .minimap {
+  background: #252c30;
+}
+
+.minimap canvas {
+  display: block;
+}
+
+.minimap div {
+  position: absolute;
+  outline: 2px solid #0077df;
+  background: #008bdb33;
+  box-shadow: inset 0 0 0 1px white;
+}
+
+.dark #footprint-nav {
+  background: #252c30;
+}
+
+#footprint-nav button {
+  width: 6em;
+  height: 32px;
+  border-radius: 4px;
+}
+
+#footprint-nav button:disabled {
+  opacity: 0.5;
+}
+
+#footprint-nav button:focus-visible {
+  outline: 2px solid #008bdb;
+  outline-offset: 1px;
+}
+
+#footprint-position {
+  flex: 1;
+  text-align: center;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.bom tr.navigation-target {
+  outline: 3px solid #008bdb;
+  outline-offset: -3px;
+}
+
 .bom {
   border-collapse: collapse;
   font-family: Consolas, "DejaVu Sans Mono", Monaco, monospace;

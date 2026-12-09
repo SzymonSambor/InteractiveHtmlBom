@@ -15,6 +15,72 @@ var highlightedFootprints = [];
 var highlightedNet = null;
 var lastClicked;
 var qtyMultiplier = 1;
+var navigationGroup = null;
+
+function focusedFootprint() {
+  if (!navigationGroup || navigationGroup.index < 0) return null;
+  return pcbdata.footprints[navigationGroup.refs[navigationGroup.index][1]];
+}
+
+function updateNavigationControls() {
+  const group = navigationGroup;
+  const position = document.getElementById("footprint-position");
+  document.getElementById("footprint-nav").hidden = settings.bommode != "grouped" ||
+    settings.bomlayout == "bom-only";
+  document.getElementById("footprint-prev").disabled = !group || group.index <= 0;
+  document.getElementById("footprint-next").disabled = !group || group.index >= group.refs.length - 1;
+  if (!group) {
+    position.textContent = "Select a BOM row";
+  } else {
+    const ref = group.index < 0 ? "" : group.refs[group.index][0] + " · ";
+    position.textContent = ref + (group.index + 1) + " of " + group.refs.length;
+  }
+}
+
+function selectNavigationGroup(row, refs) {
+  if (navigationGroup) {
+    if (navigationGroup.row === row) return;
+    navigationGroup.row.classList.remove("navigation-target");
+  }
+  navigationGroup = null;
+  if (row) {
+    navigationGroup = {row, refs, ids: new Set(refs.map(r => r[1])), index: -1};
+    row.classList.add("navigation-target");
+  }
+  updateNavigationControls();
+  drawHighlights();
+}
+
+function bindNavigationRow(row, refs) {
+  row.onclick = e => {
+    if (!e.target.closest("input, a, button")) selectNavigationGroup(row, refs);
+  };
+  const group = navigationGroup;
+  if (!group || refs.length != group.ids.size || !refs.every(r => group.ids.has(r[1]))) return;
+
+  // A rebuild can change the row number or the order of the references.
+  if (group.index >= 0) {
+    const id = group.refs[group.index][1];
+    group.index = refs.findIndex(r => r[1] == id);
+  }
+  group.row = row;
+  group.refs = refs;
+  row.classList.add("navigation-target");
+}
+
+function stepFootprint(direction) {
+  if (!navigationGroup) return;
+  const index = navigationGroup.index + direction;
+  if (index < 0 || index >= navigationGroup.refs.length) return;
+  const previous = focusedFootprint();
+  navigationGroup.index = index;
+  const footprint = focusedFootprint();
+  updateNavigationControls();
+  if (previous && previous.layer != footprint.layer) {
+    drawHighlightsOnLayer(previous.layer == "F" ? allcanvas.front : allcanvas.back);
+  }
+  focusFootprint(footprint, previous?.layer === footprint.layer);
+}
 
 function dbg(html) {
   dbgdiv.innerHTML = html;
@@ -22,6 +88,8 @@ function dbg(html) {
 
 function redrawIfInitDone() {
   if (initDone) {
+    invalidateMinimap(allcanvas.front);
+    invalidateMinimap(allcanvas.back);
     redrawCanvas(allcanvas.front);
     redrawCanvas(allcanvas.back);
   }
@@ -693,6 +761,9 @@ function populateBomBody(placeholderColumn = null, placeHolderElements = null) {
       } else {
         references = bomentry;
       }
+      if (settings.bommode == "grouped") {
+        bindNavigationRow(tr, references);
+      }
       // Filter hidden columns
       var columns = settings.columnOrder.filter(e => !settings.hiddenColumns.includes(e));
       columns.forEach((column) => {
@@ -774,6 +845,11 @@ function populateBomBody(placeholderColumn = null, placeHolderElements = null) {
       handler();
       first = false;
     }
+  }
+  if (navigationGroup && !bom.contains(navigationGroup.row)) {
+    selectNavigationGroup(null, null);
+  } else {
+    updateNavigationControls();
   }
   EventHandler.emitEvent(
     IBOM_EVENT_TYPES.BOM_BODY_CHANGE_EVENT, {
@@ -1225,6 +1301,16 @@ function constrain(number, min, max) {
 
 document.onkeydown = function (e) {
   switch (e.key) {
+    case "Enter":
+      if (e.target == document.body && currentHighlightedRowId &&
+          !document.getElementById("footprint-nav").hidden) {
+        e.preventDefault();
+        document.getElementById(currentHighlightedRowId).click();
+        const next = document.getElementById("footprint-next");
+        const previous = document.getElementById("footprint-prev");
+        (next.disabled ? previous : next).focus();
+      }
+      break;
     case "n":
       if (document.activeElement.type == "text") {
         return;
