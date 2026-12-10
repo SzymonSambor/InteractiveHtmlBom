@@ -16,6 +16,7 @@ var highlightedNet = null;
 var lastClicked;
 var qtyMultiplier = 1;
 var navigationGroup = null;
+var filterFromBarcode = false;
 
 function focusedFootprint() {
   if (!navigationGroup || navigationGroup.index < 0) return null;
@@ -393,7 +394,7 @@ function entryMatches(entry) {
   // check fields
   for (var i in config.fields) {
     var f = config.fields[i];
-    if (!settings.hiddenColumns.includes(f)) {
+    if (filterFromBarcode || !settings.hiddenColumns.includes(f)) {
       for (var ref of entry) {
         if (String(pcbdata.bom.fields[ref[1]][i]).toLowerCase().indexOf(filter) >= 0) {
           return true;
@@ -929,8 +930,9 @@ function netClicked(net) {
   }
 }
 
-function updateFilter(input) {
+function updateFilter(input, fromBarcode = false) {
   filter = input.toLowerCase();
+  filterFromBarcode = fromBarcode;
   populateBomTable();
 }
 
@@ -1423,6 +1425,7 @@ window.onload = function (e) {
   bomhead = document.getElementById("bomhead");
   filter = "";
   reflookup = "";
+  bindBarcodeFilter(document.getElementById("filter"), updateFilter, config.barcode_scanner);
   if (!("nets" in pcbdata)) {
     hideNetlistButton();
   }

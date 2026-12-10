@@ -29,6 +29,47 @@ and can be packaged with documentation of your project or hosted anywhere on the
 
 See [project wiki](https://github.com/openscopeproject/InteractiveHtmlBom/wiki/Installation) for instructions.
 
+### Find a component by scanning its package label
+
+1. Include the KiCad component's manufacturer part number field (for example,
+   `MPN`) in the generated BOM fields. For TME labels, include the field that
+   contains the TME product symbol if it differs from the MPN.
+2. Open the generated HTML, select a component BOM view, and click **Filter**.
+3. Use a QR or Data Matrix scanner in USB or Bluetooth keyboard mode with an
+   Enter or carriage-return suffix. Scan a label for a component on the board,
+   or paste the decoded label text into **Filter**.
+4. Check that the part number replaces the filter text and that the matching
+   BOM row and its footprints are highlighted. Scan a second label to check
+   that it replaces the previous search.
+
+iBOM uses the `1P` field on Mouser, Farnell and DigiKey labels and the `PN:`
+product symbol on TME labels. The generated HTML works offline. A bare
+`1P…` string without barcode framing is treated as ordinary text because it
+could be a part number that starts with `1P`.
+
+If a keyboard scanner drops or converts the control characters, configure it
+to send unique printable replacements and put the matching settings in
+`InteractiveHtmlBom/web/user.js` before regenerating the BOM. Include only the
+settings your scanner uses.
+
+```javascript
+config.barcode_scanner = {
+  group_separator: "~GS~",
+  record_separator: "~RS~",
+  end_of_transmission: "~EOT~",
+  prefix: "~SCAN~",
+  max_key_gap_ms: 50
+};
+```
+
+Set `prefix` only if the scanner sends that prefix on every scan. It also lets
+iBOM recognize an unframed single-field `1P` scan. The default maximum gap
+between keys is 50 ms, including the Enter suffix. Increase it if the scanner
+sends characters more slowly. Match the scanner's keyboard layout to the
+computer's layout so punctuation arrives correctly. If a browser or scanner
+intercepts separators as shortcuts, use printable replacements or paste the
+decoded text with its separators intact.
+
 ## License and credits
 
 Plugin code is licensed under MIT license, see `LICENSE` for more info.
