@@ -34,18 +34,24 @@ See [project wiki](https://github.com/openscopeproject/InteractiveHtmlBom/wiki/I
 1. Include the KiCad component's manufacturer part number field (for example,
    `MPN`) in the generated BOM fields. For TME labels, include the field that
    contains the TME product symbol if it differs from the MPN.
-2. Open the generated HTML, select a component BOM view, and click **Filter**.
+2. Open the generated HTML, select a component BOM view, and click **Scanner input**.
 3. Use a QR or Data Matrix scanner in USB or Bluetooth keyboard mode with an
    Enter or carriage-return suffix. Scan a label for a component on the board,
-   or paste the decoded label text into **Filter**.
-4. Check that the part number replaces the filter text and that the matching
-   BOM row and its footprints are highlighted. Scan a second label to check
-   that it replaces the previous search.
+   or paste the decoded label text into **Scanner input**.
+4. The part number appears in **Filter** and the matching BOM row and its
+   footprints are highlighted. **Scanner input** clears and stays focused for
+   the next scan. An unreadable label stays selected in **Scanner input** for
+   inspection or replacement.
 
 iBOM uses the `1P` field on Mouser, Farnell and DigiKey labels and the `PN:`
 product symbol on TME labels. The generated HTML works offline. A bare
 `1P…` string without barcode framing is treated as ordinary text because it
 could be a part number that starts with `1P`.
+
+The Honeywell Xenon 1900 in USB Keyboard (PC) mode sends F9 for Record
+Separator and F8 for Group Separator. iBOM reads those keys during a live
+ISO 15434 scan. Rescan the label directly if the copied text has lost its
+separators. [Honeywell keyboard interface reference](https://www.honeywellmanual.com/pdf/honeywell-xenon-1900%20manual.pdf#page=227)
 
 If a keyboard scanner drops or converts the control characters, configure it
 to send unique printable replacements and put the matching settings in
@@ -57,18 +63,27 @@ config.barcode_scanner = {
   group_separator: "~GS~",
   record_separator: "~RS~",
   end_of_transmission: "~EOT~",
-  prefix: "~SCAN~",
-  max_key_gap_ms: 50
+  prefix: "~SCAN~"
 };
 ```
 
 Set `prefix` only if the scanner sends that prefix on every scan. It also lets
-iBOM recognize an unframed single-field `1P` scan. The default maximum gap
-between keys is 50 ms, including the Enter suffix. Increase it if the scanner
-sends characters more slowly. Match the scanner's keyboard layout to the
-computer's layout so punctuation arrives correctly. If a browser or scanner
-intercepts separators as shortcuts, use printable replacements or paste the
-decoded text with its separators intact.
+iBOM recognize an unframed single-field `1P` scan. Match the scanner's keyboard
+layout to the computer's layout so punctuation arrives correctly. If a browser
+or scanner intercepts separators as shortcuts, use printable replacements or
+paste the decoded text with its separators intact.
+
+For different separator keys, set `separator_keys` to an object mapping
+`KeyboardEvent.key` values to control characters. The default is
+`{F8: "\x1d", F9: "\x1e"}`. Set a scanner `prefix` when using these key mappings
+with labels that lack an ISO 15434 envelope.
+
+If the browser intercepts the Xenon's function keys, turn on **Control
+Character Output** with **Control + ASCII** off. Use the printable names
+`[GS]`, `[RS]`, and `[EOT]` for the three separator settings above and set
+`text_suffix: "[CR]"` to accept a printable carriage-return suffix. If the
+scanner drops control characters entirely, check **Function Code Transmit**.
+[Honeywell control-character settings](https://www.honeywellmanual.com/pdf/honeywell-xenon-1900%20manual.pdf#page=53) · [Function Code Transmit](https://www.honeywellmanual.com/pdf/honeywell-xenon-1900%20manual.pdf#page=128)
 
 ## License and credits
 

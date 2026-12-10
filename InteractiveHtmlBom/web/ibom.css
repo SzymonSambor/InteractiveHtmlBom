@@ -504,6 +504,27 @@ canvas:active {
   width: 100%;
 }
 
+.scanner-row {
+  align-items: center;
+}
+
+.scanner-row[hidden] {
+  display: none;
+}
+
+.scanner-row label {
+  margin: 0 5px;
+}
+
+.scanner-row input {
+  flex: 1;
+}
+
+#scanner-status:not(:empty) {
+  flex-basis: 100%;
+  margin: 0 5px 8px;
+}
+
 .filter {
   flex: 3 1 0;
 }

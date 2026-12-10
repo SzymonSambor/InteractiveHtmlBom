@@ -1148,6 +1148,7 @@ function changeBomMode(mode) {
   }
 
   document.getElementById("qty-multiplier").hidden = mode != "grouped";
+  document.getElementById("scanner-row").hidden = mode == "netlist";
 
   writeStorage("bommode", mode);
   if (mode != settings.bommode) {
@@ -1425,7 +1426,11 @@ window.onload = function (e) {
   bomhead = document.getElementById("bomhead");
   filter = "";
   reflookup = "";
-  bindBarcodeFilter(document.getElementById("filter"), updateFilter, config.barcode_scanner);
+  const filterInput = document.getElementById("filter");
+  bindBarcodeInput(document.getElementById("scanner-input"), document.getElementById("scanner-status"), mpn => {
+    filterInput.value = mpn;
+    updateFilter(mpn, true);
+  }, config.barcode_scanner);
   if (!("nets" in pcbdata)) {
     hideNetlistButton();
   }

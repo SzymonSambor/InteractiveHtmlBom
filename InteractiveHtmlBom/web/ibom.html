@@ -314,6 +314,12 @@
                onclick="saveBomTable('clipboard')"></button>
         </div>
       </div>
+      <div id="scanner-row" class="search-row scanner-row hideonprint">
+        <label for="scanner-input">Scanner input</label>
+        <input id="scanner-input" class="textbox searchbox" type="text" placeholder="Scan or paste a package label"
+               autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="scanner-status">
+        <div id="scanner-status" role="status"></div>
+      </div>
       <div id="dbg"></div>
       <table class="bom" id="bomtable">
         <thead id="bomhead">

@@ -6,15 +6,56 @@ const vm = require("node:vm");
 const page = readFileSync(process.argv[2], "utf8");
 const script = page.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];
 
+class TextInput extends EventTarget {
+  constructor() {
+    super();
+    this.value = "";
+  }
+
+  get value() {
+    return this.text;
+  }
+
+  set value(value) {
+    this.text = value.replace(/[\r\n]/g, "");
+    this.setSelectionRange(this.text.length, this.text.length);
+  }
+
+  setSelectionRange(start, end) {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+  }
+
+  select() {
+    this.setSelectionRange(0, this.value.length);
+  }
+
+  setRangeText(value, start, end) {
+    this.value = this.value.slice(0, start) + value + this.value.slice(end);
+    const caret = start + value.replace(/[\r\n]/g, "").length;
+    this.setSelectionRange(caret, caret);
+  }
+
+  insert(value) {
+    this.setRangeText(value, this.selectionStart, this.selectionEnd);
+    this.dispatchEvent(new Event("input"));
+  }
+}
+
 function openBom(scannerConfig) {
-  const input = new EventTarget();
-  input.value = "";
+  const filter = new TextInput();
+  const scanner = new TextInput();
+  const status = {textContent: ""};
+  const elements = {filter, "scanner-input": scanner, "scanner-status": status};
   const document = {
     head: {appendChild() {}},
+    activeElement: scanner,
     createElement: () => ({style: {}, getContext: () => ({})}),
-    getElementById: () => input,
+    getElementById: id => elements[id] || {},
     addEventListener() {}
   };
+  filter.focus = () => { document.activeElement = filter; };
+  scanner.focus = () => { document.activeElement = scanner; };
   const window = {
     document,
     navigator: {},
@@ -38,10 +79,10 @@ function openBom(scannerConfig) {
   window.onload();
 
   const oninput = page.match(/id="filter"[^>]*oninput="([^"]+)"/)[1];
-  const manualInput = vm.runInContext(`(function () { ${oninput}; })`, bom);
+  filter.addEventListener("input", vm.runInContext(`(function () { ${oninput}; })`, bom));
   function type(value) {
-    input.value = value;
-    manualInput.call(input);
+    filter.value = value;
+    filter.dispatchEvent(new Event("input"));
   }
 
   let timeStamp = 0;
@@ -50,20 +91,20 @@ function openBom(scannerConfig) {
     const event = new Event("keydown", {cancelable: true});
     Object.defineProperty(event, "timeStamp", {value: timeStamp});
     Object.assign(event, {key, getModifierState: () => false}, modifiers);
-    if (input.dispatchEvent(event) && key.length === 1 && key >= " " &&
+    if (scanner.dispatchEvent(event) && key.length === 1 && key >= " " &&
         !event.ctrlKey && !event.altKey && !event.metaKey) {
-      type(input.value + key);
+      scanner.insert(key);
     }
     return event.defaultPrevented;
   }
   return {
-    input, bom, type, key,
+    filter, scanner, status, document, bom, type, key,
     get matches() { return Array.from(matches); },
-    paste(data) {
+    paste(data, input = scanner) {
       const event = new Event("paste", {cancelable: true});
       event.clipboardData = {getData: () => data};
       if (input.dispatchEvent(event)) {
-        type(input.value + data.replace(/[\r\n]/g, ""));
+        input.insert(data);
       }
       return event.defaultPrevented;
     },
@@ -71,7 +112,7 @@ function openBom(scannerConfig) {
       for (const character of data) {
         key(character, delay);
       }
-      return key(suffix, delay);
+      key(suffix, delay);
     }
   };
 }
@@ -106,75 +147,154 @@ test("extracts part numbers from supported supplier payloads", () => {
   }
 });
 
-test("recognized pastes replace the filter and search exported custom fields", () => {
+test("the dedicated scanner field is exposed in the generated BOM", () => {
+  assert.match(page, /<label\b[^>]*for="scanner-input"/);
+  assert.match(page, /<input\b[^>]*id="scanner-input"/);
+  assert.match(page, /id="scanner-status"/);
+});
+
+test("scanner pastes replace the filter and search exported custom fields", () => {
   const page = openBom();
   page.bom.settings.hiddenColumns = ["MPN", "Supplier code"];
   page.type("NE555DR");
   assert.deepEqual(page.matches, []);
   assert.equal(page.paste("[)>\x1e06\x1dPsku\x1d1PNE555DR\x1e\x04"), true);
-  assert.equal(page.input.value, "NE555DR");
+  assert.equal(page.filter.value, "NE555DR");
+  assert.equal(page.scanner.value, "");
   assert.deepEqual(page.matches, ["U1"]);
-  assert.equal(page.paste("QTY:10 PN:BC847B"), true);
-  assert.equal(page.input.value, "BC847B");
+  assert.equal(page.paste("QTY:10\nPN:BC847B"), true);
+  assert.equal(page.filter.value, "BC847B");
   assert.deepEqual(page.matches, ["Q1"]);
   page.type("BC847B");
   assert.deepEqual(page.matches, []);
 });
 
-test("ordinary pastes and manual searches continue to use normal input", () => {
+test("Filter searches manual input and pastes literally", () => {
   const page = openBom();
-  assert.equal(page.paste("1PS76SB10"), false);
-  assert.equal(page.input.value, "1PS76SB10");
+  assert.equal(page.paste("1PS76SB10", page.filter), false);
+  assert.equal(page.filter.value, "1PS76SB10");
   assert.deepEqual(page.matches, ["Q1"]);
   for (const query of ["u1", "555 timer", "soic-8"]) {
     page.type(query);
     assert.deepEqual(page.matches, ["U1"]);
   }
   page.type("");
-  assert.equal(page.scan("QTY:10 PN:BC847B", "Enter", 110), false);
-  assert.equal(page.input.value, "QTY:10 PN:BC847B");
-  page.type("");
-  assert.equal(page.scan("1PS76SB10"), false);
-  assert.deepEqual(page.matches, ["Q1"]);
+  assert.equal(page.paste("QTY:10 PN:BC847B", page.filter), false);
+  assert.equal(page.filter.value, "QTY:10 PN:BC847B");
+  assert.equal(page.scanner.value, "");
+  assert.deepEqual(page.matches, []);
 });
 
-test("rapid HID scans replace the filter each time and handle Enter and CR", () => {
+test("the scanner waits for Enter or CR and keeps focus for repeated scans", () => {
+  const page = openBom();
+  page.type("Q1");
+  for (const key of "Q10\x1d1PNE555DR") {
+    page.key(key, 150);
+  }
+  assert.equal(page.scanner.value, "Q10\x1d1PNE555DR");
+  assert.equal(page.filter.value, "Q1");
+  assert.deepEqual(page.matches, ["Q1"]);
+
+  page.key("Enter", 150);
+  assert.equal(page.filter.value, "NE555DR");
+  assert.deepEqual(page.matches, ["U1"]);
+  assert.equal(page.scanner.value, "");
+  assert.equal(page.document.activeElement, page.scanner);
+
+  page.scan("QTY:10 PN:BC847B", "\r");
+  assert.equal(page.filter.value, "BC847B");
+  assert.deepEqual(page.matches, ["Q1"]);
+  assert.equal(page.scanner.value, "");
+});
+
+test("Honeywell keyboard separators recover the DigiKey MPN inside an ISO envelope", () => {
+  const page = openBom();
+  const label = "[)>\x1e06PBK-912-ND\x1d1PBK-912\x1d30PBK-912-ND\x1dQ5\x1e";
+  const separatorKeys = {"\x1d": "F8", "\x1e": "F9"};
+  const keys = Array.from(label, key => separatorKeys[key] || key);
+
+  assert.equal(page.key("F8"), false);
+  assert.equal(page.key("F9"), false);
+  page.scan(keys);
+  assert.equal(page.filter.value, "BK-912");
+  assert.deepEqual(page.matches, ["BT1"]);
+
+  const stripped = label.replace(/[\x1d\x1e]/g, "");
+  page.scan(stripped);
+  assert.equal(page.scanner.value, stripped);
+  assert.equal(page.filter.value, "BK-912");
+  assert.deepEqual(page.matches, ["BT1"]);
+  assert.ok(page.status.textContent);
+
+  page.scan("QTY:10 PN:BC847B");
+  assert.equal(page.filter.value, "BC847B");
+  assert.equal(page.scanner.value, "");
+  assert.equal(page.status.textContent, "");
+});
+
+test("invalid scanner pastes remain available for diagnosis without affecting the filter", () => {
   const page = openBom();
   page.type("U1");
-  assert.equal(page.scan("Q10\x1d1PNE555DR"), true);
-  assert.equal(page.input.value, "NE555DR");
+  page.paste("Unrecognized package label");
+  assert.equal(page.scanner.value, "Unrecognized package label");
+  assert.equal(page.filter.value, "U1");
   assert.deepEqual(page.matches, ["U1"]);
-  assert.equal(page.scan("QTY:10 PN:BC847B", "\r"), true);
-  assert.equal(page.input.value, "BC847B");
-  assert.deepEqual(page.matches, ["Q1"]);
+  assert.ok(page.status.textContent);
 });
 
-test("HID accepts configured separators, a required prefix and a slower key rate", () => {
+test("mapped function keys can be customized for scanners with a prefix", () => {
+  const page = openBom({
+    prefix: "~SCAN~",
+    separator_keys: {F7: "\x1d"}
+  });
+  page.scan([..."~SCAN~Q5", "F7", ..."1PBK-912"]);
+  assert.equal(page.filter.value, "BK-912");
+});
+
+test("configured printable control names and suffix work for scan and paste", () => {
+  const page = openBom({
+    group_separator: "[GS]",
+    record_separator: "[RS]",
+    end_of_transmission: "[EOT]",
+    text_suffix: "[CR]"
+  });
+  const label = "[)>[RS]06PBK-912-ND[GS]1PBK-912[GS]30PBK-912-ND[RS][EOT][CR]";
+  for (const character of label.slice(0, -1)) {
+    page.key(character);
+  }
+  assert.equal(page.filter.value, "");
+  page.key("]");
+  assert.equal(page.filter.value, "BK-912");
+  assert.equal(page.scanner.value, "");
+  assert.equal(page.paste(label), true);
+  assert.equal(page.filter.value, "BK-912");
+});
+
+test("HID accepts configured separators and requires a configured prefix", () => {
   const page = openBom({
     prefix: "~SCAN~",
     group_separator: "~GS~",
     record_separator: "~RS~",
-    end_of_transmission: "~EOT~",
-    max_key_gap_ms: 100
+    end_of_transmission: "~EOT~"
   });
-  assert.equal(page.scan("Q10~GS~1PNE555DR"), false);
-  assert.equal(page.scan("~SCAN~[)>~RS~06~GS~Psku~GS~1PNE555DR~RS~~EOT~", "Enter", 75), true);
-  assert.equal(page.input.value, "NE555DR");
-  assert.equal(page.scan("~SCAN~1P1PS76SB10"), true);
-  assert.equal(page.input.value, "1PS76SB10");
+  page.scan("Q10~GS~1PNE555DR");
+  assert.equal(page.filter.value, "");
+  assert.equal(page.scanner.value, "Q10~GS~1PNE555DR");
+  page.scan("~SCAN~[)>~RS~06~GS~Psku~GS~1PNE555DR~RS~~EOT~");
+  assert.equal(page.filter.value, "NE555DR");
+  page.scan("~SCAN~1P1PS76SB10");
+  assert.equal(page.filter.value, "1PS76SB10");
 });
 
-test("HID discards unfinished scans when focus changes or a shortcut is used", () => {
+test("scanner shortcuts and IME events keep their normal behavior", () => {
   const page = openBom();
-  for (const interrupt of [
-    () => page.input.dispatchEvent(new Event("blur")),
-    () => page.input.dispatchEvent(new Event("compositionstart")),
-    () => assert.equal(page.key("a", 5, {ctrlKey: true}), false)
-  ]) {
-    for (const character of "Q10\x1d1PNE555DR") {
-      page.key(character);
-    }
-    interrupt();
-    assert.equal(page.key("Enter"), false);
+  for (const character of "Q10\x1d1PNE555DR") {
+    page.key(character);
   }
+  assert.equal(page.key("a", 5, {ctrlKey: true}), false);
+  assert.equal(page.key("Enter", 5, {isComposing: true}), false);
+  assert.equal(page.filter.value, "");
+  assert.equal(page.scanner.value, "Q10\x1d1PNE555DR");
+  page.key("Enter");
+  assert.equal(page.filter.value, "NE555DR");
 });

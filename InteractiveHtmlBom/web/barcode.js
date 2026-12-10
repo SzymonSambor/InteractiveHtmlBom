@@ -23,83 +23,95 @@ function extractMPN(rawData) {
   return extractTmePartNumber(data);
 }
 
-function bindBarcodeFilter(input, updateFilter, {
+function bindBarcodeInput(input, status, filterByPartNumber, {
   prefix = "",
   group_separator = "",
   record_separator = "",
   end_of_transmission = "",
-  max_key_gap_ms = 50
+  separator_keys = {F8: "\x1d", F9: "\x1e"},
+  text_suffix = ""
 } = {}) {
   const separators = [
     [group_separator, "\x1d"],
     [record_separator, "\x1e"],
     [end_of_transmission, "\x04"]
   ];
-  let buffer = "";
-  let lastKeyTime = -Infinity;
+  const controlCharacters = separators.map(([, control]) => control);
 
-  function reset() {
-    buffer = "";
-    lastKeyTime = -Infinity;
-  }
+  function parseScan(data, hasPrefix) {
+    if (hasPrefix) {
+      if (!data.startsWith(prefix)) {
+        return null;
+      }
+      data = data.slice(prefix.length);
+    }
+    if (text_suffix && data.endsWith(text_suffix)) {
+      data = data.slice(0, -text_suffix.length);
+    }
+    for (const [replacement, control] of separators) {
+      if (replacement) {
+        data = data.split(replacement).join(control);
+      }
+    }
 
-  function applyBarcode(data, hasPrefix = false) {
     // A bare 1P prefix can also be the start of an ordinary part number.
-    const mpn = (hasPrefix || /[\x04\x1d\x1e]/.test(data))
+    return (hasPrefix || /[\x04\x1d\x1e]/.test(data))
       ? extractMPN(data)
       : extractTmePartNumber(data);
+  }
+
+  function finishScan(data, fromKeyboard) {
+    const mpn = parseScan(data, fromKeyboard && Boolean(prefix));
     if (mpn === null) {
+      input.value = data;
+      status.textContent = "No part number found. Check the label format and scanner separators.";
+      input.select();
       return false;
     }
-    input.value = mpn;
-    updateFilter(mpn, true);
+    input.value = "";
+    status.textContent = "";
+    filterByPartNumber(mpn);
     return true;
   }
 
   input.addEventListener("paste", event => {
-    reset();
-    if (event.clipboardData && applyBarcode(event.clipboardData.getData("text/plain"))) {
+    const data = event.clipboardData?.getData("text/plain");
+    if (data) {
       event.preventDefault();
+      finishScan(data, false);
+    }
+  });
+
+  input.addEventListener("input", event => {
+    status.textContent = "";
+    if (!event.isComposing && text_suffix && input.value.endsWith(text_suffix)) {
+      finishScan(input.value, true);
     }
   });
 
   input.addEventListener("keydown", event => {
-    if (event.key === "Shift" || event.key === "AltGraph") {
-      return;
-    }
     if (event.defaultPrevented || event.isComposing || event.repeat || event.metaKey ||
         ((event.ctrlKey || event.altKey) && !event.getModifierState("AltGraph"))) {
-      reset();
       return;
     }
-    if (event.timeStamp - lastKeyTime > max_key_gap_ms) {
-      reset();
-    }
-    lastKeyTime = event.timeStamp;
 
     if (["Enter", "\r", "\n"].includes(event.key)) {
-      let data = buffer;
-      reset();
-      if (!data || !data.startsWith(prefix)) {
-        return;
-      }
-      data = data.slice(prefix.length);
-      for (const [replacement, control] of separators) {
-        if (replacement) {
-          data = data.split(replacement).join(control);
-        }
-      }
-      if (applyBarcode(data, Boolean(prefix))) {
+      if (input.value && finishScan(input.value, true)) {
         event.preventDefault();
       }
-    } else if (event.key.length === 1) {
-      buffer += event.key;
-    } else {
-      reset();
+      return;
+    }
+
+    // Honeywell USB Keyboard mode sends F9 for RS and F8 for GS. Catch
+    // mapped keys inside an ISO envelope or after an explicit scanner prefix.
+    const directControl = controlCharacters.includes(event.key);
+    const separator = directControl ? event.key : separator_keys[event.key];
+    const preceding = input.value.slice(0, input.selectionStart);
+    if (controlCharacters.includes(separator) &&
+        (directControl || (preceding === "[)>" && separator === "\x1e") ||
+         preceding.startsWith("[)>\x1e06") || (prefix && preceding.startsWith(prefix)))) {
+      input.setRangeText(separator, input.selectionStart, input.selectionEnd, "end");
+      event.preventDefault();
     }
   });
-
-  input.addEventListener("blur", reset);
-  input.addEventListener("pointerdown", reset);
-  input.addEventListener("compositionstart", reset);
 }
